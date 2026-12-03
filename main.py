@@ -27,7 +27,7 @@ from scipy.optimize import least_squares
 from scipy.signal import find_peaks
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
-CSV = "lynxharedata.csv"
+CSV = "lynxhare.csv"
 os.makedirs("figures", exist_ok=True)
 plt.rcParams.update({"font.size": 10, "axes.spines.top": False, "axes.spines.right": False})
 
