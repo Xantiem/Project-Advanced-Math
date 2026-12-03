@@ -1,0 +1,151 @@
+<body>
+	
+<style>
+	body {
+		margin: 0;
+		width: 100%;
+		height: 100%;
+	}
+
+	img {
+		max-width: 100%;
+		height: auto;
+		display: block;
+
+</style>
+
+<h1>Do real populations actually follow the predator-prey model?</h1>
+<h3><i>An analysis using fifty seven years of Hudson's Bay Company fur records</i></h3>
+
+<h2>The theory:</h2>
+<p>When hares are plentiful, lynx have more to eat and their numbers grow. More lynx eat more hares, causing a crach in the hare population. This causes the lynx to starve in turn causing a crash, and the cycle continues.</p>
+
+<p>This is desribes by Alfred Lotka and Vito Volterra using the following equations:
+<br><code>dx/dt = x(a-by)</code><br><code>dy/dt = y(xc-d)</code> <br>
+Where x is the hare population, y the lynx population, a is hare growth and b is how hard the lynx hunt and c is the quantity of eaten hares that becomes a lynx and d is lynx die-off</p>
+
+<h2>The data:</h2>
+<p>The original dataset sourced from <a href="https://gist.github.com/michaelosthege/27315631c1aedbe55f5affbccabef1ca">github</a>
+
+<p>Summary statistics are provided below:<p>
+<table border="1" cellpadding="8" cellspacing="0" style="background:#fff; border-collapse:collapse;">
+  <tr style="background:#eee;">
+  <caption>Hare &amp; Lynx population statistics (1847–1903, 57 yearly observations, 0 missing)</caption>
+  <thead>
+    <tr>
+      <th>Metric</th>
+      <th>Hare</th>
+      <th>Lynx</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td>Mean</td><td>49.77</td><td>24.04</td></tr>
+    <tr><td>Std</td><td>40.04</td><td>19.56</td></tr>
+    <tr><td>Min</td><td>2.0</td><td>4.0</td></tr>
+    <tr><td>25%</td><td>16.0</td><td>8.0</td></tr>
+    <tr><td>50%</td><td>46.0</td><td>20.0</td></tr>
+    <tr><td>75%</td><td>80.0</td><td>35.0</td></tr>
+    <tr><td>Max</td><td>153.0</td><td>80.0</td></tr>
+    <tr><td>CV</td><td>0.80</td><td>0.81</td></tr>
+    <tr><td>Year of min</td><td>1868</td><td>1860</td></tr>
+    <tr><td>Year of max</td><td>1863</td><td>1885</td></tr>
+    <tr><td>Max/min ratio</td><td>76×</td><td>20×</td></tr>
+    <tr><td>Pearson correlation (same year)</td><td colspan="2">0.44</td></tr>
+    <tr><td>Lag-1 autocorrelation</td><td>0.64</td><td>0.73</td></tr>
+    <tr><td>Peaks</td><td>1856, 1863, 1875, 1885, 1895</td><td>1855, 1866, 1875, 1885, 1894</td></tr>
+    <tr><td>Peak gaps (yr)</td><td>7, 12, 10, 10</td><td>11, 9, 10, 9</td></tr>
+    <tr><td>Mean peak-to-peak spacing</td><td>9.8 yr</td><td>9.8 yr</td></tr>
+  </tbody>
+</table>
+
+<h2>Analysis 1: fitting the model</h2> 
+
+<p>Values for a,b,c and d were fit by non-linear least squares. The table shows the computed values:</p>
+
+<table border="1" cellpadding="8" cellspacing="0" style="background:#fff; border-collapse:collapse;">
+  <tr style="background:#eee;">
+    <th>Parameter</th><th>Value</th><th>Uncertainty</th>
+  </tr>
+  <tr><td>a</td><td>0.3156</td><td>± 0.0244</td></tr>
+  <tr><td>b</td><td>0.0127</td><td>± 0.0015</td></tr>
+  <tr><td>c</td><td>0.0304</td><td>± 0.0031</td></tr>
+  <tr><td>d</td><td>1.4654</td><td>± 0.0972</td></tr>
+  <tr><td>x0</td><td>38.0220</td><td>± 2.2981</td></tr>
+  <tr><td>y0</td><td>48.2016</td><td>± 4.1989</td></tr>
+  <tr><td>R² hare</td><td colspan="2">0.04</td></tr>
+  <tr><td>R² lynx</td><td colspan="2">0.73</td></tr>
+  <tr><td>Equilibrium hare (d/c)</td><td colspan="2">48.3</td></tr>
+  <tr><td>Equilibrium lynx (a/b)</td><td colspan="2">24.90</td></tr>
+</table>
+
+<p>The fitted equilibrium is 48.3 thousand hares and 24.9 thousand lynx. With a model cycle lasting <code>2pi / sqrt(ad) = 9.2</code> years</p>
+
+<img src="figures/fig1_timeseries_fit.png">
+
+<p>The lynx fit is decent. The model's five peaks are smililar to the observed ones. However he hare fit is bad. The model repeats an identical cycle, with hares between roughly 30 and 70 thousand, while real hares range from 2 to 153 thousand. With a very low R<sup>2</sup of 0.04.</p>
+
+<img src="figures/fig2_phase_portrait.png">
+
+<p>The phase portrait shows that the observed path does circle the equilibrium, but the loops differ in size, with large ones in 1863 to 1886. A fixed model may only draw one loop.
+
+<h2>Analysis 2: is there a predator-prey feedback, without assuming the model?</h2>
+
+<p>Analysis 1 used the Lotka-Volterra equations and checked their fit. This analysis uses time-series statistics only, to try and detect two-way feedback between hares and lynx in the data.</p>
+
+<p>A vector autoregression (VAR) predicts each species this year from the past values of both species. The number of lags was chosen by the BIC criterion, which gave 2 lags. The AIC criterion would give 4, the lower value was chosen (with only 57 total observations present in the sample). A Granger causality test then checks if adding the other species' past values can significantly improves the prediction.</p>
+
+<table border="1" cellpadding="8" cellspacing="0" style="background:#fff; border-collapse:collapse;">
+  <tr style="background:#eee;">
+    <th>Test</th><th>F statistic</th><th>p-value</th><th>Verdict</th>
+  </tr>
+  <tr>
+    <td>Hare Granger-causes lynx</td>
+    <td>0.62</td>
+    <td>0.54</td>
+    <td style="color:red;">Not significant</td>
+  </tr>
+  <tr>
+    <td>Lynx Granger-causes hare</td>
+    <td>3.09</td>
+    <td>0.0497</td>
+    <td style="color:orange;">Borderline</td>
+  </tr>
+</table>
+
+<p>The fitted coefficients are shown below (log hare and log lynx predicted from their own and each other's past):</p>
+
+<table border="1" cellpadding="8" cellspacing="0" style="background:#fff; border-collapse:collapse;">
+  <tr style="background:#eee;">
+    <th>Equation</th><th>Lag</th><th>Past hare</th><th>Past lynx</th>
+  </tr>
+  <tr><td rowspan="2">Hare</td><td>1</td><td>0.50</td><td>0.43</td></tr>
+  <tr><td>2</td><td>0.10</td><td>-0.59</td></tr>
+  <tr><td rowspan="2">Lynx</td><td>1</td><td>-0.07</td><td>1.37</td></tr>
+  <tr><td>2</td><td>0.07</td><td>-0.79</td></tr>
+</table>
+
+<p>There appears to be an effect of lynx on the hare population. Last year's lynx numbers have a positive coefficient of 0.43, but the coefficient two years prior becomes negative at -0.59. In the lynx equation the effect of hares is almost zero (-0.07 and 0.07). So the data suggests that lynx influence hares, but gives no indication of the reverse. This does indicate a two way loop system, and a single borderline p-value (0.0497) gives little certainty.</p>
+
+<img src="figures/fig4_impulse_response.png">
+
+<p>The impulse response shows how a shock travels through the fitted VAR. A shock to lynx makes hares rise slightly in the next year, then fall to a minimum about 5 years later, then recover. This is a delayed negative effect of predators on prey. The response of lynx to a hare shock, stays close to zero throughout.</p>
+
+<p>Coherence can be used to test how strongly two species move together at each cycle, and the phase at that cycle length gives the delay between them. The search was limited to cycles of 6 to 15 years, since cycles at shorter periods are based on few averaged segments and are suseptable to noise.</p>
+
+<table border="1" cellpadding="8" cellspacing="0" style="background:#fff; border-collapse:collapse;">
+  <tr style="background:#eee;">
+    <th>Quantity</th><th>Value</th>
+  </tr>
+  <tr><td>Peak coherence (6 to 15 yr band)</td><td>0.86</td></tr>
+  <tr><td>Period at the peak</td><td>8.0 years</td></tr>
+  <tr><td>Lynx lag behind hare at the peak</td><td>0.5 years</td></tr>
+  <tr><td>Lag from Analysis 1 (T/4 = 9.2 / 4)</td><td>2.3 years</td></tr>
+</table>
+
+<img src="figures/fig3_coherence_phase.png">
+
+<p>Hares and lynx are strongly coherent at cycle lengths of 8 to 11 years, so the shared rhythm is clear. The estimated delay is roughly half a year, far less than the 2.3 years the fitted model found, and a value greater than the dominant majority of lagged values.</p>
+
+<p>Using only statistical methods, the data shows a trent where hares and lynx share an 8 to 11 year cycle, and there is evidence to suggest lynx numbers affect later hare numbers. There is no significant evidence of the reverse effect, and the measured delay between the peaks is much shorter than the model predicts. This agrees with Analysis 1 in that the data are only partly in line with the model. With 57 observations, a VAR is a tiny sample fit and the p-values are only indicative. The dataset also only uses pelt counts, and not a true population size. Creating noise from varing trapping success and effort year to year.</p>
+
+</body>
