@@ -7,16 +7,14 @@ Analysis 1  FIT
     Fit the Lotka-Volterra ODEs to the data (non-linear least squares) and judge the fit.
         dx/dt = x (a - b y)      x = hare
         dy/dt = y (c x - d)      y = lynx
-Analysis 2  TEST
-    Time-series tests of the model's sharp predictions:
-        E1 period T = 2*pi/sqrt(a d)       (autocorrelation, FFT)
-        E2 lynx lag = T/4                  (cross-correlation)
-        E3 time means = d/c and a/b        (Volterra's law)
-        E4 conserved quantity V is constant
-        E5 every cycle peaks equally high
+Analysis 2  STATISTICAL TEST (model-free, no ODE)
+    Is there a detectable predator-prey feedback between hare and lynx?
+        2a  VAR model + Granger causality on log-abundances
+        2b  Cross-spectral analysis: coherence and phase lag
 """
 
 import os
+import warnings
 import numpy as np
 import pandas as pd
 import matplotlib
@@ -24,7 +22,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from scipy.integrate import solve_ivp
 from scipy.optimize import least_squares
-from scipy.signal import find_peaks
+from scipy.signal import find_peaks, csd, coherence
+from statsmodels.tsa.api import VAR
+from statsmodels.tsa.stattools import adfuller
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 CSV = "lynxhare.csv"
@@ -152,85 +152,75 @@ fig.tight_layout()
 save(fig, "fig2_phase_portrait")
 
 # ==========================================================
-# ANALYSIS 2:  test the model's predictions against the data
+# ANALYSIS 2: model-free statistical test of predator-prey feedback
 # ==========================================================
+lh, ll = np.log(H), np.log(L)                  # logs tame the huge hare variance
+data = pd.DataFrame({"hare": lh, "lynx": ll})
 
-def acf(x, maxlag):
-    x = x - x.mean()
-    full = np.correlate(x, x, "full")[len(x) - 1:]
-    return full[:maxlag + 1] / full[0]
+print("\n=== ANALYSIS 2: model-free time-series analysis ===")
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", FutureWarning)
+    adf_p = {col: round(adfuller(data[col])[1], 3) for col in data}
+print("ADF stationarity test p-values (log data):", adf_p)
 
+# 2a: VAR + Granger causality
+# BIC penalises extra lags harder than AIC: safer with only 57 observations
+p_aic = VAR(data).fit(maxlags=4, ic="aic").k_ar
+p = max(VAR(data).fit(maxlags=4, ic="bic").k_ar, 1)
+var = VAR(data).fit(p)
+g1 = var.test_causality("lynx", ["hare"], kind="f")   # hare -> lynx
+g2 = var.test_causality("hare", ["lynx"], kind="f")   # lynx -> hare
+print(f"2a VAR order: BIC picks {p} (AIC would pick {p_aic}, too many lags for 57 points)")
+print(f"   hare -> lynx: F = {g1.test_statistic:.2f}, p = {g1.pvalue:.4f}")
+print(f"   lynx -> hare: F = {g2.test_statistic:.2f}, p = {g2.pvalue:.4f}")
+print("   VAR coefficient matrices (rows: hare, lynx; columns: lagged hare, lagged lynx):")
+for i, A in enumerate(var.coefs, 1):
+    print(f"   lag {i}:\n{np.round(A, 2)}")
 
-def xcorr(x, y, maxlag):
-    """corr(x(t), y(t+k)) for k = -maxlag..maxlag; k > 0 means y lags x."""
-    x, y = (x - x.mean()) / x.std(), (y - y.mean()) / y.std()
-    ks = np.arange(-maxlag, maxlag + 1)
-    out = [np.mean(x[:len(x) - k] * y[k:]) if k >= 0 else np.mean(x[-k:] * y[:len(y) + k])
-           for k in ks]
-    return ks, np.array(out)
+# 2b: coherence and phase
+nper = 32
+f, Cxy = coherence(lh, ll, nperseg=nper, noverlap=nper // 2)
+_, Pxy = csd(lh, ll, nperseg=nper, noverlap=nper // 2)
+# only search the band where a predator-prey cycle can live (6-15 yr); with few averaged
+# segments, coherence at short periods is noisy and inflated
+band = np.where((1 / f[1:] >= 6) & (1 / f[1:] <= 15))[0] + 1
+i = band[np.argmax(Cxy[band])]
+lag = -np.angle(Pxy[i]) / (2 * np.pi * f[i])           # positive = lynx lags hare
+print(f"2b peak coherence {Cxy[i]:.2f} at period {1 / f[i]:.1f} yr, lynx lag = {lag:.1f} yr")
 
-
-V = lambda x, y: c * x - d * np.log(x) + b * y - a * np.log(y)
-
-print("\n=== ANALYSIS 2: expectation vs reality ===")
-# E1 period
-T_pred = 2 * np.pi / np.sqrt(a * d)
-ac_h, ac_l = acf(H, 20), acf(L, 20)
-T_obs_h, T_obs_l = find_peaks(ac_h)[0][0], find_peaks(ac_l)[0][0]
-f = np.fft.rfftfreq(len(H), 1.0)[1:]
-T_fft = 1 / f[np.argmax(np.abs(np.fft.rfft(H - H.mean()))[1:] ** 2)]
-print(f"E1 period: expected {T_pred:.1f} yr | ACF hare {T_obs_h}, lynx {T_obs_l} | FFT {T_fft:.1f}")
-
-# E2 lag
-ks, xc = xcorr(H, L, int(T_pred // 2))
-lag_obs = int(ks[np.argmax(xc)])
-print(f"E2 lag   : expected {T_pred / 4:.1f} yr | observed {lag_obs} yr (r = {xc.max():.2f})")
-
-# E3 averages
-print(f"E3 hare mean: expected {xs:.1f}, observed {H.mean():.1f}")
-print(f"E3 lynx mean: expected {ys:.2f}, observed {L.mean():.2f}")
-
-# E4 conserved quantity
-Vd = V(H, L)
-print(f"E4 V along data: mean {Vd.mean():.2f}, std {Vd.std():.2f}, "
-      f"range {Vd.min():.2f} to {Vd.max():.2f} (model: constant, std 0)")
-
-# E5 amplitudes: one peak per cycle (peaks at least 6 years apart, so plateaus and minor bumps count once)
-pk_h, _ = find_peaks(H, prominence=20, distance=6)
-cv = H[pk_h].std() / H[pk_h].mean()
-print(f"E5 hare peaks {dict(zip(yr[pk_h].tolist(), H[pk_h].tolist()))}, CV = {cv:.2f} (model: 0)")
-
-# figure 3: autocorrelation and cross-correlation
+# figure 3: coherence and phase lag vs period
+period = 1 / f[1:]
+phase_lag = -np.angle(Pxy[1:]) / (2 * np.pi * f[1:])
 fig, axs = plt.subplots(1, 2, figsize=(10, 4))
-lags = np.arange(len(ac_h))
-axs[0].plot(lags, ac_h, "o-", color="tab:green", label="Hare ACF")
-axs[0].plot(lags, ac_l, "s-", color="tab:red", label="Lynx ACF")
-axs[0].axvline(T_pred, color="k", ls="--", label=f"Expected T = {T_pred:.1f} yr")
-axs[0].axhline(0, color="grey", lw=0.5)
-axs[0].set(xlabel="Lag (years)", ylabel="Autocorrelation", title="E1  Oscillation period")
+axs[0].plot(period, Cxy[1:], "o-", color="tab:purple")
+axs[0].plot(1 / f[i], Cxy[i], "k*", ms=14, label=f"Peak: {Cxy[i]:.2f} at {1 / f[i]:.1f} yr")
+axs[0].axvspan(6, 15, color="lightgrey", alpha=0.4, label="Search band (6-15 yr)")
+axs[0].set(xlabel="Period (years)", ylabel="Coherence", ylim=(0, 1.05),
+           title="2b  Coherence of log hare and log lynx", xlim=(1.8, 20))
 axs[0].legend(frameon=False, fontsize=8)
-axs[1].plot(ks, xc, "o-", color="tab:purple")
-axs[1].axvline(T_pred / 4, color="k", ls="--", label=f"Expected T/4 = {T_pred / 4:.1f} yr")
-axs[1].axvline(lag_obs, color="tab:purple", ls=":", label=f"Observed = {lag_obs} yr")
+axs[1].plot(period, phase_lag, "o-", color="tab:orange")
 axs[1].axhline(0, color="grey", lw=0.5)
-axs[1].set(xlabel="Lag of lynx behind hare (years)", ylabel="Cross-correlation",
-           title="E2  Lynx lags hare")
+axs[1].axvline(1 / f[i], color="k", ls="--", label=f"Dominant period {1 / f[i]:.1f} yr")
+axs[1].set(xlabel="Period (years)", ylabel="Lynx lag behind hare (years)",
+           title="2b  Phase lag", xlim=(1.8, 20), ylim=(-3, 3))
 axs[1].legend(frameon=False, fontsize=8)
+fig.suptitle("Analysis 2: cross-spectral analysis")
 fig.tight_layout()
-save(fig, "fig3_acf_ccf")
+save(fig, "fig3_coherence_phase")
 
-# figure 4: conserved quantity and peak heights
-fig, axs = plt.subplots(1, 2, figsize=(10, 4))
-axs[0].plot(yr, Vd, "o-", color="tab:blue", label="V along observed data")
-axs[0].axhline(Vd[0], color="k", ls="--", label="Model: V constant")
-axs[0].set(xlabel="Year", ylabel="V(hare, lynx)", title="E4  Conserved quantity")
-axs[0].legend(frameon=False, fontsize=8)
-axs[1].bar(np.arange(len(pk_h)), H[pk_h], 0.5, color="tab:green", label="Observed hare peak")
-axs[1].axhline(H[pk_h].mean(), color="k", ls="--", label="Model: all peaks equal")
-axs[1].set_xticks(np.arange(len(pk_h)))
-axs[1].set_xticklabels(yr[pk_h])
-axs[1].set(xlabel="Peak year", ylabel="Hare (thousands)", title="E5  Peak heights")
-axs[1].legend(frameon=False, fontsize=8)
-fig.suptitle("Analysis 2: Lotka-Volterra, expectation vs reality")
+# figure 4: impulse responses of the VAR
+steps = 10
+irf = var.irf(steps).irfs                     # [h, response, shock]
+h = np.arange(steps + 1)
+fig, axs = plt.subplots(1, 2, figsize=(10, 4), sharey=True)
+axs[0].plot(h, irf[:, 1, 0], "o-", color="tab:red")
+axs[0].set(title="Shock to hare, response of lynx")
+axs[1].plot(h, irf[:, 0, 1], "o-", color="tab:green")
+axs[1].set(title="Shock to lynx, response of hare")
+for ax in axs:
+    ax.axhline(0, color="grey", lw=0.5)
+    ax.set(xlabel="Years after shock")
+axs[0].set_ylabel("Response (log scale)")
+fig.suptitle("Analysis 2: VAR impulse responses")
 fig.tight_layout()
-save(fig, "fig4_expectation_vs_reality")
+save(fig, "fig4_impulse_response")
